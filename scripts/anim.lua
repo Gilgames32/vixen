@@ -50,10 +50,12 @@ animController:setDriver(function (data)
     data.walkScale = math.clamp(data.horizontalSpeed * speedMult, 0, 1)
     data.smoothWalkScale = math.lerp(data.smoothWalkScale, data.walkScale, 0.5)
     data.smoothForwardScale = math.lerp(data.smoothForwardScale, math.clamp(data.forwardSpeed * speedMult, -1, 1), 0.5)
+
+    data.verticalSpeedScale = math.clamp(velocity.y * 3, -1, 1)
     
     data.oldOnGround = data.onGround
-    data.isOnGround = player:isOnGround()
-    data.groundTime = data.isOnGround and data.groundTime + 1 or 0
+    data.onGround = player:isOnGround()
+    data.groundTime = data.onGround and data.groundTime + 1 or 0
 
     data.jumpTime = data.jumpTime * 0.85
     if not data.onGround and data.oldOnGround and velocity.y > 0.1 then
@@ -63,6 +65,7 @@ animController:setDriver(function (data)
     end
 end,
 {
+    onGround = true,
     wheel = false,
     groundTime = 0,
     jumpTime = 0,
@@ -174,17 +177,29 @@ local blockHoldAnim = aurianims.step(
         return data.blockHeld
     end,
     walkBlockHoldAnim,
-    aurianims.mix(
+    aurianims.step(
         function (data)
-            return data.smoothWalkScale
+            return data.onGround
         end,
-        modelAnims.armsIdle,
         aurianims.mix(
             function (data)
-                return data.smoothForwardScale / 2 + 0.5
+                return data.smoothWalkScale
             end,
-            modelAnims.armsWalkBack,
-            modelAnims.armsWalk
+            modelAnims.armsIdle,
+            aurianims.mix(
+                function (data)
+                    return data.smoothForwardScale / 2 + 0.5
+                end,
+                modelAnims.armsWalkBack,
+                modelAnims.armsWalk
+            )
+        ),
+        aurianims.mix(
+            function (data)
+                return data.verticalSpeedScale / 2 + 0.5
+            end,
+            modelAnims.armsWalkJumpDown,
+            modelAnims.armsWalkJumpUp
         )
     )
 )
@@ -207,41 +222,67 @@ local armsAnim = aurianims.stack{
     crossbowAnim
 }
 
+local twoLeggedAnimWalk = aurianims.mix(
+    function (data)
+        local speed = math.max(0.5, data.walkScale)
+        modelAnims.walk:setSpeed(speed * walkAnimSpeedMult)
+        modelAnims.armsWalk:setSpeed(speed * walkAnimSpeedMult)
+        modelAnims.armsWalk:setTime(modelAnims.walk:getTime())
+        modelAnims.walkBack:setSpeed(speed * walkBackAnimSpeedMult)
+        modelAnims.armsWalkBack:setSpeed(speed * walkBackAnimSpeedMult)
+        modelAnims.armsWalkBack:setTime(modelAnims.walkBack:getTime())
+        return data.smoothWalkScale
+    end,
+    aurianims.blend(
+        function (data)
+            return 1 - (data.blockHeld and 0.75 or 0)
+        end,
+        vanillaHandsAnim
+    ),
+    aurianims.mix(
+        function (data)
+            return data.smoothForwardScale / 2 + 0.5 -- TODO: store between 0 and 1
+        end,
+        modelAnims.walkBack,
+        modelAnims.walk
+    )
+)
+
+local twoLeggedAnimAir = aurianims.mix(
+    function (data)
+        return data.verticalSpeedScale / 2 + 0.5
+    end,
+    modelAnims.walkJumpDown,
+    modelAnims.walkJumpUp
+)
+
 local twoLeggedAnim = aurianims.stack{
     modelAnims.tailIdle,
     armsAnim,
-    aurianims.mix(
+    aurianims.step(
         function (data)
-            local speed = math.max(0.5, data.walkScale)
-            modelAnims.walk:setSpeed(speed * walkAnimSpeedMult)
-            modelAnims.armsWalk:setSpeed(speed * walkAnimSpeedMult)
-            modelAnims.armsWalk:setTime(modelAnims.walk:getTime())
-            modelAnims.walkBack:setSpeed(speed * walkBackAnimSpeedMult)
-            modelAnims.armsWalkBack:setSpeed(speed * walkBackAnimSpeedMult)
-            modelAnims.armsWalkBack:setTime(modelAnims.walkBack:getTime())
-            return data.smoothWalkScale
+            return data.onGround -- TODO smooth
         end,
-        aurianims.blend(
-            function (data)
-                return 1 - (data.blockHeld and 0.75 or 0)
-            end,
-            vanillaHandsAnim
-        ),
-        aurianims.mix(
-            function (data)
-                return data.smoothForwardScale / 2 + 0.5
-            end,
-            modelAnims.walkBack,
-            modelAnims.walk
-        )
+        twoLeggedAnimWalk,
+        twoLeggedAnimAir
     )
 }
 
 
-local fourLeggedAnim = aurianims.stack{
+local fourLeggedAnim = aurianims.step(
     -- TODO
-    modelAnims.sprint
-}
+    function (data)
+        return data.onGround -- TODO smooth
+    end,
+    modelAnims.sprint,
+    aurianims.mix(
+        function (data)
+            return data.verticalSpeedScale / 2 + 0.5 -- TODO
+        end,
+        modelAnims.tiltDown,
+        modelAnims.tiltUp
+    )
+)
 
 local movementAnim = aurianims.mix(
     function (data)
@@ -251,14 +292,18 @@ local movementAnim = aurianims.mix(
     fourLeggedAnim
 )
 
-local crouchAnim = aurianims.mix(
-    function (data)
-        modelAnims.crouchWalk:setSpeed(data.smoothWalkScale * data.smoothForwardScale)
-        return data.smoothWalkScale
-    end,
-    modelAnims.crouch,
-    modelAnims.crouchWalk
-)
+local crouchAnim = aurianims.stack{
+    aurianims.mix(
+        function (data)
+            modelAnims.crouchWalk:setSpeed(data.smoothWalkScale * data.smoothForwardScale)
+            return data.smoothWalkScale
+        end,
+        modelAnims.crouch,
+        modelAnims.crouchWalk
+    ),
+    modelAnims.crouchBlockHold
+}
+
 
 local bendKneesToVanilla = aurianims.func(
     function (data, blend)
